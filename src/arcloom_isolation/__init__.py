@@ -1,0 +1,64 @@
+"""Isolate failures of trusted handlers using a fresh Python interpreter per attempt."""
+
+from dataclasses import asdict
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from arcloom.contracts import ToolFailure
+
+
+class ProcessExecutor:
+    """Only explicitly approved, installed top-level handlers can cross this boundary."""
+
+    name = "process@1"
+
+    def __init__(self, handlers, timeout=10, max_bytes=65536):
+        if not isinstance(handlers, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) and v.count(":") == 1 for k, v in handlers.items()
+        ):
+            raise ValueError("Expected a mapping of tool names to module:function")
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Expected a positive finite timeout")
+        if type(max_bytes) is not int or max_bytes < 64:
+            raise ValueError("Expected at least 64 bytes")
+        self.handlers = dict(handlers)
+        self.timeout = timeout
+        self.max_bytes = max_bytes
+
+    def invoke(self, tool, arguments, invocation):
+        handler = self.handlers.get(tool.spec.name)
+        actual = f"{getattr(tool.execute, '__module__', '')}:{getattr(tool.execute, '__qualname__', '')}"
+        if not handler or handler != actual or "." in handler.split(":")[1]:
+            raise ToolFailure("unapproved_handler")
+        body = json.dumps([handler, arguments, asdict(invocation), self.max_bytes],
+                          allow_nan=False, ensure_ascii=False).encode()
+        if len(body) > self.max_bytes:
+            raise ToolFailure("request_too_large")
+        environment = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
+        worker = Path(__file__).with_name("worker.py").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            environment.update(TEMP=folder, TMP=folder, TMPDIR=folder)
+            try:
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", str(worker)], input=body, cwd=folder,
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=self.timeout,
+                    env=environment, check=False,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise ToolFailure("process_timeout") from error
+        if result.returncode or len(result.stdout) > self.max_bytes:
+            raise ToolFailure("process_failed")
+        try:
+            message = json.loads(result.stdout)
+            if "failure" in message:
+                raise ToolFailure(message["failure"], retryable=message.get("retryable", False))
+            if not isinstance(message["result"], dict):
+                raise TypeError()
+            return message["result"]
+        except (KeyError, TypeError, ValueError) as error:
+            raise ToolFailure("invalid_process_reply") from error
