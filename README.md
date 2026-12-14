@@ -2,7 +2,7 @@
 
 在独立的 Python 进程里执行明确批准的工具，限制等待时长与 JSON 大小。
 
-**Python 3.9+** · [版本 0.1.0](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.1](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -38,6 +38,8 @@ unapproved_handler
 ```
 
 ## 使用说明
+
+在活动运行中，执行器轮询剩余时间和取消信号，退出前回收直接工作进程。`trusted=False` 默认拒绝在普通 Python 进程执行。应用不能将子进程隔离视为对恶意插件的系统级防护。
 
 `ProcessExecutor({"lookup": "arcloom_library:lookup"}, timeout=10, max_bytes=65536)` 只允许明确指定的模块顶层函数。工具和内核必须安装到当前 Python 环境。执行器核对注册的函数，启动隔离模式的解释器，使用临时工作目录、最小环境和单次 JSON 请求。限制请求和响应大小，超时终止当前工作进程，默认不重试。
 

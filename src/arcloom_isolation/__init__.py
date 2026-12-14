@@ -8,6 +8,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from time import monotonic
+
+from arcloom import current_control
 
 from arcloom.contracts import ToolFailure
 
@@ -17,7 +20,9 @@ class ProcessExecutor:
 
     name = "process@1"
 
-    def __init__(self, handlers, timeout=10, max_bytes=65536):
+    def __init__(self, handlers, timeout=10, max_bytes=65536, *, trusted=True):
+        if trusted is not True:
+            raise PermissionError("A system sandbox is required for untrusted workloads")
         if not isinstance(handlers, dict) or not all(
             isinstance(k, str) and isinstance(v, str) and v.count(":") == 1 for k, v in handlers.items()
         ):
@@ -43,12 +48,15 @@ class ProcessExecutor:
         worker = Path(__file__).with_name("worker.py").resolve()
         with tempfile.TemporaryDirectory() as folder:
             environment.update(TEMP=folder, TMP=folder, TMPDIR=folder)
+            argv = [sys.executable, "-I", "-B", str(worker)]
+            signal = current_control()
             try:
-                result = subprocess.run(
-                    [sys.executable, "-I", "-B", str(worker)], input=body, cwd=folder,
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=self.timeout,
-                    env=environment, check=False,
-                )
+                if signal is None:
+                    result = subprocess.run(argv, input=body, cwd=folder, stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, timeout=self.timeout, env=environment)
+                else:
+                    signal.check()
+                    result = _controlled(argv, body, folder, environment, self.timeout, signal)
             except subprocess.TimeoutExpired as error:
                 raise ToolFailure("process_timeout") from error
         if result.returncode or len(result.stdout) > self.max_bytes:
@@ -62,3 +70,30 @@ class ProcessExecutor:
             return message["result"]
         except (KeyError, TypeError, ValueError) as error:
             raise ToolFailure("invalid_process_reply") from error
+
+
+def _controlled(argv, body, folder, env, timeout, signal):
+    """Keep one child handle. Never resend input when a timed communicate is resumed."""
+    expires = monotonic() + timeout
+    with subprocess.Popen(argv, cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as process:
+        try:
+            while True:
+                signal.check()
+                remaining = signal.remaining(expires - monotonic())
+                if remaining <= 0:
+                    signal.check()
+                    raise ToolFailure("process_timeout")
+                try:
+                    stdout, _ = process.communicate(body, timeout=min(remaining, 0.05))
+                    return subprocess.CompletedProcess(argv, process.returncode, stdout)
+                except subprocess.TimeoutExpired:
+                    body = None
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=0.3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
