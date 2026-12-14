@@ -11,7 +11,8 @@ import tempfile
 from threading import Event, Thread
 from time import monotonic
 
-from arcloom import current_control
+from arcloom import current_control, RunControl
+from .process_tree import managed
 
 from arcloom.contracts import ToolFailure
 
@@ -52,12 +53,9 @@ class ProcessExecutor:
             argv = [sys.executable, "-I", "-B", str(worker)]
             signal = current_control()
             try:
-                if signal is None:
-                    result = subprocess.run(argv, input=body, cwd=folder, stdout=subprocess.PIPE,
-                                            stderr=subprocess.DEVNULL, timeout=self.timeout, env=environment)
-                else:
-                    signal.check()
-                    result = _controlled(argv, body, folder, environment, self.timeout, signal, self.max_bytes)
+                signal = signal or RunControl()
+                signal.check()
+                result = _controlled(argv, body, folder, environment, self.timeout, signal, self.max_bytes)
             except subprocess.TimeoutExpired as error:
                 raise ToolFailure("process_timeout") from error
         if result.returncode or len(result.stdout) > self.max_bytes:
@@ -74,12 +72,11 @@ class ProcessExecutor:
 
 
 def _controlled(argv, body, folder, env, timeout, signal, limit=65536):
-    """Keep a single child and stop reading at the configured output bound."""
+    """Own the process group and stop reading at the configured output bound."""
     expires = monotonic() + timeout
     output = bytearray()
     received = Event()
-    with subprocess.Popen(argv, cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as process:
+    with managed(argv, folder, env) as (process, stop):
         def collect():
             try:
                 output.extend(process.stdout.read(limit + 1))
@@ -113,12 +110,6 @@ def _controlled(argv, body, folder, env, timeout, signal, limit=65536):
                     except subprocess.TimeoutExpired:
                         continue
         finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=0.3)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+            stop()
             writer.join(1)
             reader.join(1)

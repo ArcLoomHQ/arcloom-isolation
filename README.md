@@ -2,7 +2,7 @@
 
 在独立的 Python 进程里执行明确批准的工具，限制等待时长与 JSON 大小。
 
-**Python 3.9+** · [版本 0.1.3](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.4](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -52,6 +52,8 @@ unapproved_handler
 配方中使用 `{"executor":{"name":"process","options":{"handlers":{"lookup":"arcloom_library:lookup"}}}}`。子进程不读取宿主 PYTHONPATH。它沿用当前系统账户的文件和网络权限，适合可信代码的故障隔离。运行不可信代码还需要部署层的权限、进程树及资源隔离。闭包、运行内委派及持有活连接的插件保留在宿主。
 
 安装馆藏包后可运行其 `examples/isolated.json` 做真实子进程测试。
+
+`ProcessExecutor` 使用独立的系统进程组。受信处理函数可以在分段间调用 `current_control().check()`，获知宿主已请求结束。宿主先通知进程并等待最多 0.3 秒，随后回收 Windows Job 或 POSIX 会话中同组的剩余进程，再清理临时目录。取消时不交付半截输出。系统禁止建立作业时拒绝运行。主动脱离进程组的程序和任意不可信代码仍须使用受控容器。
 
 ## 测试与验证
 
