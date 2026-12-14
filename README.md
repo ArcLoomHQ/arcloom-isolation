@@ -2,7 +2,7 @@
 
 在独立的 Python 进程里执行明确批准的工具，限制等待时长与 JSON 大小。
 
-**Python 3.9+** · [版本 0.1.2](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.3](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -41,7 +41,9 @@ unapproved_handler
 
 ### 容器执行器
 
-`arcloom_isolation.container.ContainerExecutor` 只接受已固定镜像摘要的处理器。镜像从标准输入读取 arguments 和 invocation，以 JSON 对象回复。要求本机已安装并启动受信任的 Docker 引擎且事先准备好镜像，禁用自动拉取和网络，限制进程数、内存和 CPU。仅完成命令契约测试，未在本机验证 Docker 运行。务必在目标环境单独验收隔离和清理，不可视为对任意代码的安全保证。
+`arcloom_isolation.container.ContainerExecutor` 只接受已固定镜像摘要的处理器。镜像从标准输入读取 arguments 和 invocation，以 JSON 对象回复。要求本机已安装并启动受信任的 Docker 引擎且事先准备好镜像，禁用自动拉取和网络，限制进程数、内存和 CPU。可在 commands 映射里指定管理员审核过的固定参数列表，只有工具参数从标准输入进入。切勿把模型输出直接用作启动命令。
+
+[容器探针](examples/docker_probe.py) 要求本机已有脚本中指定摘要的 Python 镜像，运行 `python examples/docker_probe.py`。在 Docker Desktop Linux 引擎上验证了非 root 用户、只读根目录、仅回环网络、1 个 CPU、128 MiB 内存、32 个进程上限和临时写入目录。取消与超时场景结束后无测试容器残留。探针不下载镜像、不挂载宿主路径，不会读取已有服务的凭据。此结果只覆盖所测环境，不能替代目标平台的隔离评审。
 
 在活动运行中，执行器轮询剩余时间和取消信号，退出前回收直接工作进程。`trusted=False` 默认拒绝在普通 Python 进程执行。应用不能将子进程隔离视为对恶意插件的系统级防护。
 
