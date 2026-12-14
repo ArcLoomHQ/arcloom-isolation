@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Event, Thread
 from time import monotonic
 
 from arcloom import current_control
@@ -56,7 +57,7 @@ class ProcessExecutor:
                                             stderr=subprocess.DEVNULL, timeout=self.timeout, env=environment)
                 else:
                     signal.check()
-                    result = _controlled(argv, body, folder, environment, self.timeout, signal)
+                    result = _controlled(argv, body, folder, environment, self.timeout, signal, self.max_bytes)
             except subprocess.TimeoutExpired as error:
                 raise ToolFailure("process_timeout") from error
         if result.returncode or len(result.stdout) > self.max_bytes:
@@ -72,11 +73,30 @@ class ProcessExecutor:
             raise ToolFailure("invalid_process_reply") from error
 
 
-def _controlled(argv, body, folder, env, timeout, signal):
-    """Keep one child handle. Never resend input when a timed communicate is resumed."""
+def _controlled(argv, body, folder, env, timeout, signal, limit=65536):
+    """Keep a single child and stop reading at the configured output bound."""
     expires = monotonic() + timeout
+    output = bytearray()
+    received = Event()
     with subprocess.Popen(argv, cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as process:
+        def collect():
+            try:
+                output.extend(process.stdout.read(limit + 1))
+            finally:
+                received.set()
+
+        def send():
+            try:
+                with process.stdin:
+                    process.stdin.write(body)
+            except (BrokenPipeError, OSError):
+                pass
+
+        reader = Thread(target=collect, daemon=True)
+        writer = Thread(target=send, daemon=True)
+        reader.start()
+        writer.start()
         try:
             while True:
                 signal.check()
@@ -84,11 +104,14 @@ def _controlled(argv, body, folder, env, timeout, signal):
                 if remaining <= 0:
                     signal.check()
                     raise ToolFailure("process_timeout")
-                try:
-                    stdout, _ = process.communicate(body, timeout=min(remaining, 0.05))
-                    return subprocess.CompletedProcess(argv, process.returncode, stdout)
-                except subprocess.TimeoutExpired:
-                    body = None
+                if received.wait(min(remaining, 0.05)):
+                    if len(output) > limit:
+                        raise ToolFailure("reply_too_large")
+                    try:
+                        code = process.wait(timeout=min(remaining, 0.05))
+                        return subprocess.CompletedProcess(argv, code, bytes(output))
+                    except subprocess.TimeoutExpired:
+                        continue
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -97,3 +120,5 @@ def _controlled(argv, body, folder, env, timeout, signal):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+            writer.join(1)
+            reader.join(1)

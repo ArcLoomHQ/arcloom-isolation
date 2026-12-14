@@ -39,6 +39,10 @@ unapproved_handler
 
 ## 使用说明
 
+### 容器执行器
+
+`arcloom_isolation.container.ContainerExecutor` 只接受已固定镜像摘要的处理器。镜像从标准输入读取 arguments 和 invocation，以 JSON 对象回复。要求本机已安装并启动受信任的 Docker 引擎且事先准备好镜像，禁用自动拉取和网络，限制进程数、内存和 CPU。仅完成命令契约测试，未在本机验证 Docker 运行。务必在目标环境单独验收隔离和清理，不可视为对任意代码的安全保证。
+
 在活动运行中，执行器轮询剩余时间和取消信号，退出前回收直接工作进程。`trusted=False` 默认拒绝在普通 Python 进程执行。应用不能将子进程隔离视为对恶意插件的系统级防护。
 
 `ProcessExecutor({"lookup": "arcloom_library:lookup"}, timeout=10, max_bytes=65536)` 只允许明确指定的模块顶层函数。工具和内核必须安装到当前 Python 环境。执行器核对注册的函数，启动隔离模式的解释器，使用临时工作目录、最小环境和单次 JSON 请求。限制请求和响应大小，超时终止当前工作进程，默认不重试。

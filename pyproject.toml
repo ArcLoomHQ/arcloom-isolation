@@ -20,3 +20,4 @@ config = ["arcloom-config>=0.1,<0.2"]
 
 [project.entry-points."arcloom.components.executor"]
 process = "arcloom_isolation.factory:process"
+container = "arcloom_isolation.factory:container"
